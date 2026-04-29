@@ -19,7 +19,7 @@ Users reported that IP/MQTT connectivity could drop after hours of runtime and r
 - Reduced W5100S socket pressure by releasing NTP and Syslog sockets when idle.
 - Added API stale TCP connection cleanup and idle timeout handling.
 - Closed temporary MQTT validation test connections to avoid socket leakage.
-- Added detailed technical writeup in FIX.md.
+- Added detailed investigation and remediation notes in this release report.
 
 ### Source Changes Included
 
@@ -30,7 +30,6 @@ Users reported that IP/MQTT connectivity could drop after hours of runtime and r
 - src/mesh/api/ethServerAPI.h
 - src/mesh/eth/ethClient.cpp
 - src/mqtt/MQTT.cpp
-- FIX.md
 
 ### Assets
 
