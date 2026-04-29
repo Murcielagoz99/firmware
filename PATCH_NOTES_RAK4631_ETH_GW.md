@@ -11,7 +11,10 @@ Patched build for RAK4631 + RAK13800 + RAK19018 targeting long-run Ethernet and 
 
 ### Why This Patch Exists
 
-Users reported that IP/MQTT connectivity could drop after hours of runtime and require a manual reboot.
+IP/MQTT connectivity drops and requires a manual reboot.
+
+### Discussion
+- https://forum.rakwireless.com/t/mqtt-connection-drops-after-hours-on-rak4631-rak13800-ethernet-gateway/16570
 
 ### What Was Fixed
 
