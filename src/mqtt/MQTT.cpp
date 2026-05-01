@@ -522,6 +522,12 @@ void MQTT::reconnect()
             return; // Don't try to connect directly to the server
         }
 #if HAS_NETWORKING
+    pubSub.disconnect();
+    mqttClient->stop();
+#if MQTT_SUPPORTS_TLS
+    mqttClientTLS.stop();
+#endif
+
         const PubSubConfig ps_config(moduleConfig.mqtt);
         MQTTClient *clientConnection = mqttClient.get();
 #if MQTT_SUPPORTS_TLS
@@ -617,9 +623,25 @@ int32_t MQTT::runOnce()
         }
     } else {
         // we are connected to server, check often for new requests on the TCP port
+        if (!isConnectedToNetwork()) {
+            LOG_WARN("MQTT transport lost network connectivity, disconnect and retry");
+            pubSub.disconnect();
+            mqttClient->stop();
+#if MQTT_SUPPORTS_TLS
+            mqttClientTLS.stop();
+#endif
+            isConnected = false;
+            return 1000;
+        }
+
         if (!wantConnection) {
             LOG_INFO("MQTT link not needed, drop");
             pubSub.disconnect();
+            mqttClient->stop();
+#if MQTT_SUPPORTS_TLS
+            mqttClientTLS.stop();
+#endif
+            isConnected = false;
         }
 
         powerFSM.trigger(EVENT_CONTACT_FROM_PHONE); // Suppress entering light sleep (because that would turn off bluetooth)

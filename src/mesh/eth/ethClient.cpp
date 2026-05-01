@@ -29,69 +29,130 @@ using namespace concurrency;
 
 static Periodic *ethEvent;
 
+static void getExpectedMac(uint8_t mac[6])
+{
+    getMacAddr(mac);
+    mac[0] &= 0xfe;
+}
+
+static bool isZeroIp(const IPAddress &ip)
+{
+    return ip[0] == 0 && ip[1] == 0 && ip[2] == 0 && ip[3] == 0;
+}
+
+static void stopEthernetServices()
+{
+    syslog.disable();
+#if !MESHTASTIC_EXCLUDE_SOCKETAPI
+    deInitApiServer();
+#endif
+#ifndef DISABLE_NTP
+    timeClient.end();
+    ntp_renew = 0;
+#endif
+}
+
+static bool restartEthernetInterface()
+{
+    uint8_t expectedMac[6];
+    getExpectedMac(expectedMac);
+
+#ifdef PIN_ETHERNET_RESET
+    pinMode(PIN_ETHERNET_RESET, OUTPUT);
+    digitalWrite(PIN_ETHERNET_RESET, LOW);
+    delay(100);
+    digitalWrite(PIN_ETHERNET_RESET, HIGH);
+    delay(100);
+#endif
+
+#ifdef RAK11310
+    ETH_SPI_PORT.setSCK(PIN_SPI0_SCK);
+    ETH_SPI_PORT.setTX(PIN_SPI0_MOSI);
+    ETH_SPI_PORT.setRX(PIN_SPI0_MISO);
+    ETH_SPI_PORT.begin();
+#endif
+    Ethernet.init(ETH_SPI_PORT, PIN_ETHERNET_SS);
+
+    int status = 0;
+    if (config.network.address_mode == meshtastic_Config_NetworkConfig_AddressMode_DHCP) {
+        status = Ethernet.begin(expectedMac);
+    } else if (config.network.address_mode == meshtastic_Config_NetworkConfig_AddressMode_STATIC) {
+        Ethernet.begin(expectedMac, config.network.ipv4_config.ip, config.network.ipv4_config.dns,
+                       config.network.ipv4_config.gateway, config.network.ipv4_config.subnet);
+        status = 1;
+    }
+
+    if (status == 0) {
+        LOG_ERROR("Ethernet re-initialization failed, will retry");
+        return false;
+    }
+
+    LOG_INFO("Ethernet reinitialized - IP %u.%u.%u.%u", Ethernet.localIP()[0], Ethernet.localIP()[1], Ethernet.localIP()[2],
+             Ethernet.localIP()[3]);
+    return true;
+}
+
 static int32_t reconnectETH()
 {
     if (config.network.eth_enabled) {
+        if (Ethernet.linkStatus() == LinkOFF) {
+            if (ethStartupComplete) {
+                LOG_WARN("Ethernet link is down, stopping Ethernet services");
+                stopEthernetServices();
+                ethStartupComplete = false;
+            }
+            return 5000;
+        }
+
         // Detect W5100S chip reset by verifying the MAC address register.
         // A PoE-induced brownout can reset the Ethernet chip while the MCU keeps running.
         uint8_t currentMac[6];
         Ethernet.MACAddress(currentMac);
 
         uint8_t expectedMac[6];
-        getMacAddr(expectedMac);
-        expectedMac[0] &= 0xfe;
+        getExpectedMac(expectedMac);
+
+        bool needReinit = false;
 
         if (memcmp(currentMac, expectedMac, 6) != 0) {
             LOG_WARN("W5100S MAC mismatch (chip reset detected), reinitializing Ethernet");
-
-            syslog.disable();
-#if !MESHTASTIC_EXCLUDE_SOCKETAPI
-            deInitApiServer();
-#endif
-#if HAS_UDP_MULTICAST
-            // No explicit stop() on this firmware branch; startup path will re-run handler setup.
-#endif
-
-            ethStartupComplete = false;
-#ifndef DISABLE_NTP
-            ntp_renew = 0;
-#endif
-
-#ifdef PIN_ETHERNET_RESET
-            pinMode(PIN_ETHERNET_RESET, OUTPUT);
-            digitalWrite(PIN_ETHERNET_RESET, LOW);
-            delay(100);
-            digitalWrite(PIN_ETHERNET_RESET, HIGH);
-            delay(100);
-#endif
-
-#ifdef RAK11310
-            ETH_SPI_PORT.setSCK(PIN_SPI0_SCK);
-            ETH_SPI_PORT.setTX(PIN_SPI0_MOSI);
-            ETH_SPI_PORT.setRX(PIN_SPI0_MISO);
-            ETH_SPI_PORT.begin();
-#endif
-            Ethernet.init(ETH_SPI_PORT, PIN_ETHERNET_SS);
-
-            int status = 0;
-            if (config.network.address_mode == meshtastic_Config_NetworkConfig_AddressMode_DHCP) {
-                status = Ethernet.begin(expectedMac);
-            } else if (config.network.address_mode == meshtastic_Config_NetworkConfig_AddressMode_STATIC) {
-                Ethernet.begin(expectedMac, config.network.ipv4_config.ip, config.network.ipv4_config.dns,
-                               config.network.ipv4_config.gateway, config.network.ipv4_config.subnet);
-                status = 1;
-            }
-
-            if (status == 0) {
-                LOG_ERROR("Ethernet re-initialization failed, will retry");
-                return 5000;
-            }
-
-            LOG_INFO("Ethernet reinitialized - IP %u.%u.%u.%u", Ethernet.localIP()[0], Ethernet.localIP()[1],
-                     Ethernet.localIP()[2], Ethernet.localIP()[3]);
+            needReinit = true;
         }
 
-        Ethernet.maintain();
+        if (config.network.address_mode == meshtastic_Config_NetworkConfig_AddressMode_DHCP) {
+            const int dhcpStatus = Ethernet.maintain();
+            switch (dhcpStatus) {
+            case 1:
+                LOG_WARN("DHCP lease renew failed");
+                needReinit = true;
+                break;
+            case 2:
+                LOG_INFO("DHCP lease renewed");
+                break;
+            case 3:
+                LOG_WARN("DHCP lease rebind failed");
+                needReinit = true;
+                break;
+            case 4:
+                LOG_INFO("DHCP lease rebound");
+                break;
+            default:
+                break;
+            }
+
+            if (isZeroIp(Ethernet.localIP())) {
+                LOG_WARN("Ethernet has no valid DHCP address (0.0.0.0), reinitializing");
+                needReinit = true;
+            }
+        }
+
+        if (needReinit) {
+            stopEthernetServices();
+            ethStartupComplete = false;
+            if (!restartEthernetInterface()) {
+                return 5000;
+            }
+        }
         if (!ethStartupComplete) {
             // Start web server
             LOG_INFO("Start Ethernet network services");
