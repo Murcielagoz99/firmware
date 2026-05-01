@@ -7,7 +7,7 @@ Patched build for RAK4631 + RAK13800 + RAK19018 targeting long-run Ethernet and 
 - Upstream tag: v2.7.15.567b8ea
 - Patch branch: rak4631-ethgw-reliability-fix
 - First attempt commit: 49b6e4dda
-- Second attempt commit: pending (this release)
+- Second attempt commit: 6b5179819
 - Target env: rak4631_eth_gw
 
 ### Why This Patch Exists
